@@ -279,20 +279,18 @@ Reviewed local source revisions were `light-spa-4j` `5df36c0`,
 The export does not supply scanned commit IDs, full scanner traces or
 effective partner configuration. The review used static source inspection.
 
-### Findings to carry into remediation
+### Remediation status and open findings
 
-- **Portal password change and reset events, still open (rows 119–123).**
-  The [November A20 follow-up](#a20-credential-lifetime-follow-up--2026-11-27)
-  identified a separate persistence defect while reviewing these heap
-  findings. Current `ChangePassword` computes hashes in local variables and
-  returns the original map with the plaintext fields. `ResetPassword`
-  adds a hash under `password` while retaining `newPassword` and
-  `passwordConfirm`. In `UserPersistenceImpl`, the change projection
-  consumes `password` and compares `oldPassword` with the stored hash,
-  and the reset projection updates token, nonce and version without assigning
-  a new password. The next fix needs command-side validation, event payload
-  cleanup, projection correctness and replay coverage. Assess historical event
-  exposure separately using authorized evidence.
+- **Portal password change and reset event defect resolved in source (rows 119–123).**
+  PR #899 merged into `light-portal` master on 2026-12-10 at `8b05013e7`.
+  The commands verify the current password or reset link before appending an
+  event. Password change and reset events carry the new hash and omit
+  plaintext request passwords and the raw reset token. The projection updates
+  the target account's password and clears the token on reset. The targeted
+  Maven run passed 33 tests, including PostgreSQL projection tests. Request
+  password Strings remain an A20 heap-hardening finding. Historical event
+  exposure and partner deployment remain unverified.
+  [light-portal #899](https://github.com/lightapi/light-portal/pull/899)
 - **Fabric Portal Registry server identity, new conditional finding (row 86).**
   `NoHostnameVerifier` skips hostname matching on the production WSS branch
   when verification is disabled. It still checks the certificate chain and
@@ -369,7 +367,7 @@ is tracked independently of the scanner's heap rule.
 | 111 | Residual [A20](#a20), November 29. The operator JDBC credential remains a String at the connector boundary. The code limits owned temporary buffers and clears the connection properties. |
 | 112–114 | Residual [A20](#a20), within November 30–41. Reset-token Strings remain at generation and email delivery. Login now wipes its owned password array and removes the stored hash from the response map. The request password still originates as a String. |
 | 115–118 | Residual [A20](#a20), within November 30–41. Create and onboard requests still carry password and confirmation Strings during validation. The event payload replaces the password with its hash and removes confirmation. |
-| 119–123 | Residual [A20](#a20), within November 30–41. Change and reset still use request password Strings. Current source also retains the separate event and projection defect described above. |
+| 119–123 | Residual [A20](#a20), within November 30–41. Change and reset still use request password Strings. The separate event and projection defect is resolved in merged source. [light-portal #899](https://github.com/lightapi/light-portal/pull/899) |
 
 The December report omits November's three email-opener rows. The three
 shipped templates still include the merged explicit opener policy. The
@@ -394,14 +392,14 @@ NEW. The A23 and A24 findings retain their separate dispositions.
 | Lambda, October 98 | The merged master and 2.x middleware clears the decoded credential buffers. The original authorization header belongs to the Lambda request. Configured credentials and the LDAP bind boundary still use Strings. |
 
 Review also confirmed two pre-existing Portal event defects. ChangePassword
-discards the calculated hashes, so the event can carry plaintext old and new
-passwords and the projection cannot match the plaintext old password against
-the stored hash. ResetPassword adds a new hash but leaves the plaintext
+discarded the calculated hashes, so the event could carry plaintext old and new
+passwords and the projection could not match the plaintext old password against
+the stored hash. ResetPassword added a new hash but left the plaintext
 password and confirmation fields in the event payload. The reviewed reset
-projection updates the token and version without assigning the new password.
-These command and projection defects remain open. Any repair needs to verify
-the current password or reset token before append, preserve replay behavior,
-and account for any previously stored plaintext payloads.
+projection updated the token and version without assigning the new password.
+These command and projection defects were resolved in source on 2026-12-10.
+Historical event exposure remains unassessed.
+[light-portal #899](https://github.com/lightapi/light-portal/pull/899)
 
 This follow-up records local source work. The partner artifact, effective
 credential sources, TLS/JDBC/LDAP providers and deployment controls remain
