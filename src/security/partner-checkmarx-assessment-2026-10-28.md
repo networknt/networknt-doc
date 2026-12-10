@@ -259,6 +259,125 @@ logging sinks are absent from this export. Row 60 is the separate OAuth
 key-fetch site discussed above. Absence from the worksheet leaves partner
 closure dependent on the scan's revision and coverage.
 
+## December 9 rescan assessment — reviewed 2026-12-10
+
+Reviewed `consolidated_excel_09122026_sanitized_final.xlsx`, sheet `Scan Report`.
+SHA-256 `f8dc7fbde0b9c3fe01db9c3814d3d052befbec76993ab2cde3319ca21e3a9f11`.
+The workbook contains **122 findings across 12 repositories**, on physical
+worksheet rows 2–123. The scanner marks 60 `NEW` and 62 `RECURRENT`, with 10
+critical, 7 high, 55 medium and 50 low severity. Its 12 `Confirmed` rows
+(25–36) concern credential lifetimes. The review below uses the reported
+source and sink, current implementation and execution context. Findings can
+repeat across release copies or receive a new scanner ID after a code change.
+
+Reviewed local source revisions were `light-spa-4j` `5df36c0`,
+`light-aws-lambda` `64626c0`, `http-client` `013a840`, `light-4j`
+`ab14cbdd4`, `portal-view` `70ee1f1`, `portal-config-bootstrap` `eedf2c1`,
+`portal-config-dev` `743bc84`, `light-session-4j` `1f82d06`,
+`light-portal-install` `3e3296f`, `portal-config-loc` `be05bd4`,
+`light-fabric` `0f85686`, and `light-portal` `a9216d075`.
+The export does not supply scanned commit IDs, full scanner traces or
+effective partner configuration. The review used static source inspection.
+
+### Findings to carry into remediation
+
+- **Portal password change and reset events, still open (rows 119–123).**
+  The [November A20 follow-up](#a20-credential-lifetime-follow-up--2026-11-27)
+  identified a separate persistence defect while reviewing these heap
+  findings. Current `ChangePassword` computes hashes in local variables and
+  returns the original map with the plaintext fields. `ResetPassword`
+  adds a hash under `password` while retaining `newPassword` and
+  `passwordConfirm`. In `UserPersistenceImpl`, the change projection
+  consumes `password` and compares `oldPassword` with the stored hash,
+  and the reset projection updates token, nonce and version without assigning
+  a new password. The next fix needs command-side validation, event payload
+  cleanup, projection correctness and replay coverage. Assess historical event
+  exposure separately using authorized evidence.
+- **Fabric Portal Registry server identity, new conditional finding (row 86).**
+  `NoHostnameVerifier` skips hostname matching on the production WSS branch
+  when verification is disabled. It still checks the certificate chain and
+  handshake signatures. The branch requires an explicit CA bundle, and
+  `root_store_with_ca_bundle` extends the public WebPKI root set with that
+  bundle. The registry defaults to hostname verification and accepts an
+  override from runtime configuration. Determine the effective bootstrap
+  and steady-state settings for the assessed service and whether the
+  controller endpoint matches its certificate SAN before choosing a fix.
+- **Legacy sign-in browser bundle, new evidence gap (rows 64–69).**
+  The checked-in bundle has three physical lines. Its source map and packaged
+  code do not establish which scanner-normalized `replace` calls receive
+  browser-controlled data or whether those calls navigate off origin. Obtain
+  the exact scanned artifact and taint paths and establish whether the
+  partner serves this bundle before assigning an open-redirect verdict.
+- **Operator JDBC transport, still conditional (row 92).** The source
+  continues to pass operator-supplied connection settings through to the
+  driver. The [November JDBC assessment](#deployment-evidence-review-for-rows-3-and-48)
+  still applies. Partner evidence needs to identify the effective transport,
+  server identity verification and authentication policy for each tool in use.
+- **Public favicon HSTS, partner evidence still open.** The December export
+  has no equivalent of November row 48. The sidecar overlay still supplies
+  HSTS for the dedicated HTTPS ingress, and the default configuration still
+  lacks the header. The partner's application-layer acceptance and public
+  HTTPS response evidence remain open.
+  [Partner HSTS deployment instructions](#partner-hsts-deployment-instructions--november-row-48)
+
+### December worksheet crosswalk
+
+Row numbers below refer to December unless prefixed by a month. The dispositions
+apply to each reported source and sink. The password event defect above
+is tracked independently of the scanner's heap rule.
+
+| December rows | Disposition and source evidence |
+| --- | --- |
+| 2 | False positive, November 51. `msal-auth` identifies a configuration section. `SessionCsrf` initializes HMAC from configured signing material. |
+| 3 | False positive, November 52. `HttpUtils.post` writes to the Lambda Runtime API as an HTTP client. |
+| 4 | Mitigated in current source, November 60 and related to [A27](#a27). The key-fetch logger records the HTTP status. The keystore password has a TLS setup role. |
+| 5–7, 10 | Residual [A20](#a20) hardening, revisiting the four TLS credential sources in November 61–64. Legacy system properties and config still supply Strings. The optional password-file path uses bounded, wiped temporary buffers when configured. |
+| 8–9, 11–12 | False positives for credential contents. The named variables hold password-file locations. Any credential retention after reading the files belongs to the TLS lifecycle above. |
+| 13 | Existing [A17](#a17), November 65. The PBKDF2 salt is supplied by the ciphertext and the reported password is a separate input. Historical producer and ciphertext provenance still govern closure. |
+| 14 | Mitigated in current source, November 68. The thread-local tracks owned arrays for wiping and is removed or restored in the decryptor's cleanup. |
+| 15 | Residual [A20](#a20), November 69. `GenericDataSource` still hands a configured password String to Hikari for database reconnections. |
+| 16–24 | Residual [A20](#a20), November 70–78. These decryptor, server TLS, MRAS, Salesforce and server-info paths still read String credentials. Wiping owned copies bounds temporary retention. |
+| 25–28 | Residual [A20](#a20), November 79–82. Shared `TlsConfig` credential arrays remain available for repeated TLS initialization. |
+| 29–36 | Residual [A20](#a20), November 83–90. Config and environment Strings or parsed Basic Auth Strings still exist in the client, bootstrap and request paths. Row 36 starts with the default cacerts password and can select configured material later. |
+| 37 | New false positive for public HSTS. `legacyPortalConfig.mjs` emits JSON from Vite's `configureServer` middleware. Release builds exclude the plugin; the reported response is a development-server path. |
+| 38 | False positive for public CSP, November 46. `workflowIngress.mjs` proxies a local Workflow API response from an opt-in Vite serve plugin. |
+| 39, 41, 47, 55 | New false positives for browser XSS. The four `DownloadFixture` copies serve synthetic release artifacts from an ephemeral loopback unittest server. The request selects fixture bytes and is recorded for assertions. Keep this harness within the test boundary. |
+| 40, 42, 50 | New false positives for the reported remote-to-filesystem access. The release metadata yields a validated version component. Cleanup is scoped to release-owned download and staging directories created in the invocation. This assessment assumes the configured release root stays under operator control. |
+| 43 | Mitigated in current source, November 49 and [A15](#a15). `DefaultDeserializer` bounds the input and installs class and object-graph filters before `readObject`. Effective partner allowlist overrides and artifact versions still matter. |
+| 44 | False positive, November 50. `password` is a JDBC property key whose value comes from `JDBC_MAINTENANCE_PASSWORD`. |
+| 45–46, 51–52, 74–76 | New false positives for OS command injection at this sink. The W7 copies invoke an argument vector without a shell and pass SQL through stdin to `psql`. The gate values and release artifacts go through rollout validation. SQL execution is intentional and depends on the trusted operator and release inputs. |
+| 48–49, 59–60, 79–81 | New false positives. `PASS` is a qualification status compared against evidence in `w7_ownership.py`. |
+| 53–54 | New false positives for the indicated stdin-to-shell flow. The local stack and ingress scripts call subprocesses with explicit argument vectors. They are privileged local preparation tools that rely on operator-controlled inputs. |
+| 56 | New false positive. The runner preparation helper uses fixed `codex` and `claude` names to select argparse attributes, then parses the referenced profiles as JSON. |
+| 57–58, 62–63 | New false positives for the indicated arbitrary output-path flow. Runner config, registration and capability/profile JSON feed content written to fixed filenames in a new operator-selected private output directory. The trust boundary includes the operator and local input files. |
+| 61 | New false positive. `PASS` records parser test agreement. |
+| 64–69 | New unresolved legacy sign-in redirect findings. See the artifact and trace requirements above. |
+| 70–73 | New false positives for cryptographic randomness. The checked-in bundle has four `Math.random` calls used for browser history entry keys, two React DOM bookkeeping names and a Material UI element ID. |
+| 77 | New false positive for plaintext storage. The tokenization path encrypts the canonical value with AES-256-GCM before the SQL insert binds ciphertext and nonce. |
+| 78 | New false positive. The prototype unittest uses a synthetic secret marker to check environment filtering. |
+| 82–85 | New false positives for production TLS bypass. The Pingora connector verifier is under `cfg(all(test, feature = "rustls"))`. The listener's certificate bypass is inside its `cfg(test)` module. |
+| 86 | New conditional server identity weakness. The production Portal Registry WSS branch can omit hostname matching as described above. |
+| 87–88 | New false positives for deployed credentials. The qualification script creates a disposable loopback database and configures its test clients using synthetic fixture credentials. |
+| 89–90 | New false positives for public browser headers. The TypeScript A2A backend binds to loopback and serves JSON and SSE for the backend protocol. Public policy belongs to the serving ingress if exposed. |
+| 91 | False positive, November 2. The isolated loopback publication fixture records synthetic JSONL evidence and writes an `application/json` response. |
+| 92 | Conditional, November 3. Operator JDBC transport and server authentication evidence remain open as described above. |
+| 93–95, 97–105, 107 | False positives, November 5–16 and 18. The flagged constants are Portal status codes for invalid credentials, password mismatch and hashing errors. |
+| 96 | False positive, November 4. `KnowledgeQueries` uses the literal as an environment lookup name and resolves signing material from the environment or a secret file. |
+| 106, 108 | False positives, November 17 and 19. The literals are request examples in the API specification. |
+| 109 | False positive, November 20. `SpecUtil.getToolsFromStdio` writes JSON-RPC to subprocess stdin. |
+| 110 | False positive, November 21. The qualification server binds to ephemeral loopback and serves a synthetic test response. |
+| 111 | Residual [A20](#a20), November 29. The operator JDBC credential remains a String at the connector boundary. The code limits owned temporary buffers and clears the connection properties. |
+| 112–114 | Residual [A20](#a20), within November 30–41. Reset-token Strings remain at generation and email delivery. Login now wipes its owned password array and removes the stored hash from the response map. The request password still originates as a String. |
+| 115–118 | Residual [A20](#a20), within November 30–41. Create and onboard requests still carry password and confirmation Strings during validation. The event payload replaces the password with its hash and removes confirmation. |
+| 119–123 | Residual [A20](#a20), within November 30–41. Change and reset still use request password Strings. Current source also retains the separate event and projection defect described above. |
+
+The December report omits November's three email-opener rows. The three
+shipped templates still include the merged explicit opener policy. The
+current `ForgetPassword` and `CreateUser` handlers also retain the removal
+of the explicit token-bearing link logs. The December reset-token rows
+describe values still held in memory. Findings absent from December retain
+their previous disposition and deployment evidence requirements.
+
 ## A20 credential-lifetime follow-up — 2026-11-27
 
 The October ledger has 29 A20 findings. The November workbook repeats 26 of
