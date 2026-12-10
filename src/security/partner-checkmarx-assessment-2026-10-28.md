@@ -318,6 +318,114 @@ effective partner configuration. The review used static source inspection.
   HTTPS response evidence remain open.
   [Partner HSTS deployment instructions](#partner-hsts-deployment-instructions--november-row-48)
 
+### W7 rollout command-injection review
+
+December rows **45–46** are scanner-marked `NEW`. They flag the same
+subprocess pattern in the current and pinned `2.6.0` copies of
+`light-portal-install`'s `w7_rollout.py`. The source review at `3e3296f`
+supports a **false-positive verdict for the reported OS command-injection
+flow**. The December export provides no evidence of an earlier defect or a
+remediation for these two paths.
+
+Both copies call `subprocess.run` with an argument list and the default
+`shell=False`. The flagged `data` argument supplies stdin to `psql`. The
+script selects the executable and options, and validates the plan's PostgreSQL
+service name, database identifier and schema. The rollout verifies release
+bundle and migration digests before installation. The `--owner-run` flag
+requires explicit operator intent. Access to the execution environment and
+release inputs remains an operator responsibility.
+
+`psql` interprets its input as SQL and can also interpret client commands.
+The false-positive verdict depends on the reviewed trust boundary. The tool
+executes SQL from operator-controlled plans and release assets. Keep those
+inputs, the PostgreSQL service definition and executable lookup under operator
+control.
+
+### Portal local command-injection review
+
+December rows **51–54** are scanner-marked `NEW`. Static review of
+`portal-config-loc` at `be05bd4` found no OS command injection through the
+reported stdin arguments.
+
+- **Rows 51–52, pinned and current W7 rollout scripts.** These copies use the
+  same shell-free `psql` invocation as the reviewed `light-portal-install`
+  scripts. The plan validates the PostgreSQL service name, database identifier
+  and schema. The operator supplies the release assets, which the rollout
+  verifies before migration installation. The flagged input is SQL intended
+  for `psql`. [W7 rollout review](#w7-rollout-command-injection-review)
+- **Row 53, `scripts/ensure-local-stack.py`.** The flagged `input` parameter
+  defaults to `None`, and no current call supplies it. The launcher invokes
+  Docker, Compose and keytool using argument lists. `COMPOSE_CMD` intentionally
+  selects the Compose executable and arguments from the local operator's
+  environment.
+- **Row 54, `all-in-lt/workflow-actions/prepare-portal-ingress.py`.** The
+  flagged `data` parameter defaults to `None`, and no current call supplies
+  it. The separate `--activate` path passes a fixed shell script to a
+  disposable container. The operator's output path and Docker mount paths
+  are passed as Docker arguments. The shell reads policy and certificate
+  files from those mounts.
+
+The findings are false positives for the indicated stdin-to-command flows.
+The scripts are privileged local tools that rely on operator control over
+their environment, Docker access and input files.
+
+### Host Tool qualification script command-injection review
+
+The December export reports Stored XSS and missing HSTS for
+`light-portal/scripts/qualify-host-tool-workflow-access.py` (rows 91 and 110).
+It contains no command-injection row for this repository and path. The
+following verdict covers the separately raised command-injection concern,
+based on `light-portal` master at `8b05013e7`.
+
+The qualification script invokes `rtk proxy mvn` with an argument list and
+Python's default `shell=False`. Maven's executable, goals, modules and test
+selection are fixed. The JDBC URL must match the disposable loopback
+`host_access_full` database pattern. The URL and resolved evidence path each
+form the value of a single Maven property argument. The loopback HTTP
+fixture's request body is written as JSON evidence and used to construct a
+JSON response. It does not flow into the Maven argument list. The reviewed
+source does not substantiate OS command injection. The qualification assumes
+the operator controls the checkout, build inputs and executable lookup.
+
+### Host Tool qualification fixture Stored XSS review
+
+December row **91** is a **false positive** for the reported Stored XSS flow.
+The opt-in qualification runner starts a temporary loopback MCP publication
+receiver and runs seven mandatory tests against a disposable PostgreSQL
+database. The receiver writes the submitted payload to a local JSONL evidence
+file. The HTTP handler never reads that file back or renders it as HTML. Its
+acknowledgement is serialized with `json.dumps` and served as
+`application/json`. Retain the runner for database qualification.
+
+Adding `X-Content-Type-Options: nosniff` would be optional defense in depth.
+It tells browsers to honor the declared media type. The Java MCP client
+reads the response body as text and parses JSON, so the extra header is
+expected to have no effect on qualification. Browser use that depends on
+loading the JSON response as a script would be blocked. The fixture has no
+such consumer.
+[MDN header reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Content-Type-Options)
+
+### Light Fabric W7 rollout command-injection review
+
+December rows **74–76** are scanner-marked `NEW`. The flagged subprocess
+calls in `light-fabric` at `0f85686` are:
+
+| Row | Path under `crates/operational-store/` | Reported line |
+| --- | --- | --- |
+| 74 | `release/bin/w7_rollout.py` | 509 |
+| 75 | `deployment/w7_rollout.py` | 509 |
+| 76 | `release/contracts/2.6.0/bin/w7_rollout.py` | 504 |
+
+All three are **false positives for the reported OS command-injection flow**.
+The scripts launch `psql` with an argument list and the default
+`shell=False`. The flagged `data` parameter is SQL sent on stdin. Each
+copy validates the plan's PostgreSQL service name, database identifier and
+schema. The rollout verifies release assets before migration installation.
+Because `psql` interprets the input, the verdict depends on trusted operator
+control of the plan, release assets, PostgreSQL service definition, and
+executable lookup. This is the same trust boundary as in the
+[W7 rollout review](#w7-rollout-command-injection-review).
+
 ### December worksheet crosswalk
 
 Row numbers below refer to December unless prefixed by a month. The dispositions
@@ -343,9 +451,9 @@ is tracked independently of the scanner's heap rule.
 | 40, 42, 50 | New false positives for the reported remote-to-filesystem access. The release metadata yields a validated version component. Cleanup is scoped to release-owned download and staging directories created in the invocation. This assessment assumes the configured release root stays under operator control. |
 | 43 | Mitigated in current source, November 49 and [A15](#a15). `DefaultDeserializer` bounds the input and installs class and object-graph filters before `readObject`. Effective partner allowlist overrides and artifact versions still matter. |
 | 44 | False positive, November 50. `password` is a JDBC property key whose value comes from `JDBC_MAINTENANCE_PASSWORD`. |
-| 45–46, 51–52, 74–76 | New false positives for OS command injection at this sink. The W7 copies invoke an argument vector without a shell and pass SQL through stdin to `psql`. The gate values and release artifacts go through rollout validation. SQL execution is intentional and depends on the trusted operator and release inputs. |
+| 45–46, 51–52, 74–76 | New false positives for OS command injection at this sink. The W7 copies invoke an argument vector without a shell and pass SQL through stdin to `psql`. The gate values and release artifacts go through rollout validation. SQL execution is intentional and depends on the trusted operator and release inputs. [Install rows 45–46](#w7-rollout-command-injection-review), [local rows 51–52](#portal-local-command-injection-review), and [Fabric rows 74–76](#light-fabric-w7-rollout-command-injection-review). |
 | 48–49, 59–60, 79–81 | New false positives. `PASS` is a qualification status compared against evidence in `w7_ownership.py`. |
-| 53–54 | New false positives for the indicated stdin-to-shell flow. The local stack and ingress scripts call subprocesses with explicit argument vectors. They are privileged local preparation tools that rely on operator-controlled inputs. |
+| 53–54 | New false positives for the indicated stdin-to-shell flow. The local stack and ingress scripts call subprocesses with explicit argument vectors. They are privileged local preparation tools that rely on operator-controlled inputs. [Detailed review](#portal-local-command-injection-review). |
 | 56 | New false positive. The runner preparation helper uses fixed `codex` and `claude` names to select argparse attributes, then parses the referenced profiles as JSON. |
 | 57–58, 62–63 | New false positives for the indicated arbitrary output-path flow. Runner config, registration and capability/profile JSON feed content written to fixed filenames in a new operator-selected private output directory. The trust boundary includes the operator and local input files. |
 | 61 | New false positive. `PASS` records parser test agreement. |
@@ -357,7 +465,7 @@ is tracked independently of the scanner's heap rule.
 | 86 | New conditional server identity weakness. The production Portal Registry WSS branch can omit hostname matching as described above. |
 | 87–88 | New false positives for deployed credentials. The qualification script creates a disposable loopback database and configures its test clients using synthetic fixture credentials. |
 | 89–90 | New false positives for public browser headers. The TypeScript A2A backend binds to loopback and serves JSON and SSE for the backend protocol. Public policy belongs to the serving ingress if exposed. |
-| 91 | False positive, November 2. The isolated loopback publication fixture records synthetic JSONL evidence and writes an `application/json` response. |
+| 91 | False positive, November 2. The isolated loopback publication fixture records synthetic JSONL evidence and writes an `application/json` response. [Detailed review](#host-tool-qualification-fixture-stored-xss-review). |
 | 92 | Conditional, November 3. Operator JDBC transport and server authentication evidence remain open as described above. |
 | 93–95, 97–105, 107 | False positives, November 5–16 and 18. The flagged constants are Portal status codes for invalid credentials, password mismatch and hashing errors. |
 | 96 | False positive, November 4. `KnowledgeQueries` uses the literal as an environment lookup name and resolves signing material from the environment or a secret file. |
