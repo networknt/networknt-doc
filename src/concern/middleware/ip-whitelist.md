@@ -25,7 +25,13 @@ The configuration is managed via `whitelist.yml`.
 *   **`defaultAllow`**: (boolean) Determines the behavior for the IP addresses listed in the configuration.
     *   **`true` (Whitelist Mode - Most Common):** If `defaultAllow` is true, the IPs listed for a path are **ALLOWED**. Any IP accessing that path that is *not* in the list is **DENIED**. If a path is *not* defined in the config, access is **ALLOWED** globally for that path.
     *   **`false` (Blacklist Mode):** If `defaultAllow` is false, the IPs listed for a path are **DENIED**. Any IP accessing that path that is *not* in the list is **ALLOWED**. If a path is *not* defined in the config, access is **DENIED** globally for that path.
-*   **`paths`**: A map where keys are request path prefixes and values are lists of IP patterns.
+*   **`paths`** maps each path prefix to a non-empty list of IP patterns. An empty map applies `defaultAllow` to every request.
+
+### Path prefixes
+
+The first matching prefix wins for all HTTP methods. List specific prefixes before broader ones and put `/` last if you need a catch-all. Prefixes match whole path segments. For example, `/admin` covers `/admin` and `/admin/users` but leaves `/administrator` alone. A trailing slash matters. The prefix `/admin/` covers `/admin/users` but leaves `/admin` itself uncovered.
+
+The handler trims surrounding whitespace from configured prefixes and warns when it skips a blank prefix. Each nonblank prefix must start with `/` and be unique after trimming and path normalization. For example, `" /admin"` and `"/admin"` conflict. When the whitelist is enabled, an invalid prefix or an empty or null address list prevents startup. If a reload rejects a rule while the whitelist is active, the current policy stays in effect.
 
 ### Example `whitelist.yml` (Template)
 
@@ -67,13 +73,13 @@ whitelist.paths:
 Suitable for config servers or environment variables where a single string is required.
 
 ```yaml
-whitelist.paths: {"/health":["127.0.0.1","10.10.*.*"],"/prometheus":["192.168.1.5"]," /admin":["127.0.0.1"]}
+whitelist.paths: '{"/health":["127.0.0.1","10.10.*.*"],"/prometheus":["192.168.1.5","10.10.*.*"],"/admin":["127.0.0.1"]}'
 ```
 
 ## Logic Flow
 
 1.  **Extract IP:** The handler extracts the source IP address from the request.
-2.  **Match Path:** It checks if the request path starts with any of the configured prefixes.
+2.  **Match Path:** The handler selects the first configured prefix that matches the request path on a segment boundary.
 3.  **Find ACL:** If a matching path prefix is found, it retrieves the corresponding Access Control List containing rules (IP patterns).
 4.  **Evaluate Rules:**
     *   It iterates through the rules for the IP version (IPv4/IPv6).
