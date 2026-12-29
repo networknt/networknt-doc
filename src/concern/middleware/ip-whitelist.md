@@ -8,7 +8,7 @@ It serves as a critical component in scenarios where services like Consul, Prome
 
 The handler supports:
 *   **Per-Path Configuration:** Rules are defined for specific url path prefixes.
-*   **IPv4 and IPv6:** Full support for both IP versions.
+*   IPv4 rules use four octets. IPv6 rules require all eight groups. Write `0:0:0:0:0:0:0:1` for loopback because compressed forms such as `::1` are unsupported.
 *   **Flexible matching:**
     *   **Exact match:** e.g., `127.0.0.1` or `FE45:00:00:000:0:AAA:FFFF:0045`
     *   **Wildcard match:** e.g., `10.10.*.*` or `FE45:00:00:000:0:AAA:FFFF:*`
@@ -27,11 +27,27 @@ The configuration is managed via `whitelist.yml`.
     *   **`false` (Blacklist Mode):** If `defaultAllow` is false, the IPs listed for a path are **DENIED**. Any IP accessing that path that is *not* in the list is **ALLOWED**. If a path is *not* defined in the config, access is **DENIED** globally for that path.
 *   **`paths`** maps each path prefix to a non-empty list of IP patterns. An empty map applies `defaultAllow` to every request.
 
-### Path prefixes
+### Path matching by version
+
+**Released versions 2.4.2 and 2.5.0** use a plain string prefix check. A rule for `/admin` also covers `/administrator`. The handler does not trim prefixes or guarantee their evaluation order. Avoid overlapping prefixes, including a catch-all `/` alongside more specific paths. Check for stray spaces and missing leading slashes yourself.
+
+#### Unreleased changes
+
+The following behavior applies to development builds of `2.x` and `master` that include the [prefix validation change](https://github.com/networknt/light-4j/issues/3018). Check your build before relying on it.
 
 The first matching prefix wins for all HTTP methods. List specific prefixes before broader ones and put `/` last if you need a catch-all. Prefixes match whole path segments. For example, `/admin` covers `/admin` and `/admin/users` but leaves `/administrator` alone. A trailing slash matters. The prefix `/admin/` covers `/admin/users` but leaves `/admin` itself uncovered.
 
-The handler trims surrounding whitespace from configured prefixes and warns when it skips a blank prefix. Each nonblank prefix must start with `/` and be unique after trimming and path normalization. For example, `" /admin"` and `"/admin"` conflict. When the whitelist is enabled, an invalid prefix or an empty or null address list prevents startup. If a reload rejects a rule while the whitelist is active, the current policy stays in effect.
+The handler trims surrounding whitespace, including non-breaking spaces, and warns when it skips a blank prefix. Each nonblank prefix must start with `/` and be unique after trimming and path normalization. For example, `" /admin"` and `"/admin"` conflict.
+
+Use each key only once. The whitelist rejects repeated keys in a JSON string. For YAML mappings, the loader may keep only the last value before the whitelist sees the map. On `master`, set the JVM option `-Dlight-4j-yaml-allow-duplicate-keys=false` to reject duplicate YAML keys across the application. The `2.x` branch does not provide this option.
+
+**Before upgrading**, check the address lists as well.
+
+- Each configured path needs a non-empty list. IPv4 octets must be between 0 and 255. CIDR prefix lengths must be between 0 and 32 for IPv4 or 0 and 128 for IPv6.
+- The handler clears host bits, so `192.0.2.7/24` now matches the entire `192.0.2.0/24` network. This can allow or block more clients depending on `defaultAllow`.
+- To cover both address families, specify both `0.0.0.0/0` and `0:0:0:0:0:0:0:0/0`. With `defaultAllow: false`, the IPv4 rule alone leaves IPv6 clients allowed on that path.
+
+An enabled whitelist rejects invalid rules at startup. If a reload rejects a rule while the whitelist is active, the current policy stays in effect. Disabling the whitelist clears that policy. Re-enabling it with invalid rules causes requests through the handler to fail until the configuration is corrected.
 
 ### Example `whitelist.yml` (Template)
 
@@ -79,7 +95,7 @@ whitelist.paths: '{"/health":["127.0.0.1","10.10.*.*"],"/prometheus":["192.168.1
 ## Logic Flow
 
 1.  **Extract IP:** The handler extracts the source IP address from the request.
-2.  **Match Path:** The handler selects the first configured prefix that matches the request path on a segment boundary.
+2.  **Match Path:** The handler selects a prefix using the [matching rules for your version](#path-matching-by-version).
 3.  **Find ACL:** If a matching path prefix is found, it retrieves the corresponding Access Control List containing rules (IP patterns).
 4.  **Evaluate Rules:**
     *   It iterates through the rules for the IP version (IPv4/IPv6).
